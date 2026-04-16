@@ -1,0 +1,1756 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Календарь мероприятий по участникам</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    .calendar-cell { min-height: 150px; }
+    .month-cell { min-height: 145px; }
+    .event-chip { break-inside: avoid; page-break-inside: avoid; }
+    .week-grid, .month-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .employee-chip { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; padding: .35rem .75rem; border-radius: 999px; border: 1px solid #cbd5e1; background: #f8fafc; font-size: .875rem; line-height: 1.2; }
+    .employee-chip.priority { background: #ecfdf5; border-color: #86efac; }
+    .employee-chip .chip-label { max-width: 100%; overflow-wrap: anywhere; }
+    .employee-chip button { flex: 0 0 auto; border: 0; background: transparent; cursor: pointer; color: #64748b; font-weight: 700; }
+    .section-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; padding: 1rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .section-title { font-size: .95rem; font-weight: 700; margin-bottom: .25rem; color: #0f172a; }
+    .section-hint { font-size: .75rem; line-height: 1.35; color: #64748b; }
+    .soft-panel { border: 1px solid #e2e8f0; border-radius: .875rem; background: #f8fafc; padding: .875rem; }
+    .agenda-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .agenda-table th, .agenda-table td { vertical-align: top; word-break: break-word; overflow-wrap: anywhere; }
+    .agenda-title-link { color: #0f172a; text-decoration: none; }
+    .agenda-title-link:hover { text-decoration: underline; }
+    .participant-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: inline;
+  text-align: left;
+  white-space: normal;
+  font: inherit;
+  line-height: 1.35;
+}
+
+    @media print {
+      @page { size: A4 landscape; margin: 8mm; }
+
+      body { background: #fff !important; }
+      .no-print, .no-print * { display: none !important; }
+      .print-wrap { display: block !important; }
+
+      #app {
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
+      .print-card {
+        box-shadow: none !important;
+        border: 1px solid #d1d5db !important;
+      }
+
+      .calendar-cell, .month-cell { min-height: auto !important; }
+
+      .calendar-section { font-size: 11px !important; }
+      .calendar-section .week-grid, .calendar-section .month-grid { gap: 4px !important; }
+      .calendar-section .rounded-t-xl, .calendar-section .rounded-b-xl { border-radius: 8px !important; }
+      .calendar-section .px-3 { padding-left: 8px !important; padding-right: 8px !important; }
+      .calendar-section .py-2 { padding-top: 6px !important; padding-bottom: 6px !important; }
+      .calendar-section .p-3 { padding: 8px !important; }
+      .calendar-section .space-y-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 6px !important; }
+
+      .event-chip {
+        border: 1px solid #d1d5db !important;
+        background: #fff !important;
+        padding: 6px !important;
+        border-radius: 8px !important;
+        box-shadow: none !important;
+      }
+
+      .calendar-section .text-sm { font-size: 10.5px !important; line-height: 1.25 !important; }
+      .calendar-compact-text { font-size: 9px !important; line-height: 1.2 !important; }
+      .calendar-section .font-medium, .calendar-section .font-semibold { line-height: 1.2 !important; }
+
+      body.print-mode-calendar .agenda-section { display: none !important; }
+      body.print-mode-list .calendar-section { display: none !important; }
+      body.print-mode-calendar .print-summary { page-break-after: always !important; }
+      body.print-mode-calendar .calendar-section { page-break-before: always !important; }
+      body.print-mode-list .print-summary { margin-bottom: 8mm !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div id="app" class="max-w-7xl mx-auto p-4 md:p-8">
+    <div class="no-print mb-6">
+      <h1 class="text-2xl md:text-3xl font-bold mb-2">Календарь мероприятий по участникам</h1>
+      <p class="text-slate-600 max-w-5xl">
+        Загрузите отдельно реестр формы Б и реестр формы МО. Система объединит их в общий календарь.
+        Выберите сотрудников, нужные формы, период просмотра и при необходимости распечатайте результат.
+      </p>
+    </div>
+
+    <div class="no-print space-y-4">
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div class="xl:col-span-6 section-card">
+          <div class="section-title">Загрузка реестров</div>
+          <div class="section-hint mb-4">Загрузите один или оба файла. После загрузки данные автоматически объединяются в общий календарь.</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Реестр формы Б</label>
+              <input id="fileInputB" type="file" accept=".xlsx,.xls,.csv"
+                class="block w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />
+              <div class="soft-panel mt-3">
+                <label class="inline-flex items-center gap-2 font-medium text-sm">
+                  <input id="statusCheckB" type="checkbox" disabled class="h-4 w-4 accent-emerald-600">
+                  <span id="statusTitleB">Форма Б не загружена</span>
+                </label>
+                <div id="statusTextB" class="text-xs text-slate-500 mt-1">Загрузите файл реестра формы Б.</div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Реестр формы МО</label>
+              <input id="fileInputMO" type="file" accept=".xlsx,.xls,.csv"
+                class="block w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />
+              <div class="soft-panel mt-3">
+                <label class="inline-flex items-center gap-2 font-medium text-sm">
+                  <input id="statusCheckMO" type="checkbox" disabled class="h-4 w-4 accent-emerald-600">
+                  <span id="statusTitleMO">Форма МО не загружена</span>
+                </label>
+                <div id="statusTextMO" class="text-xs text-slate-500 mt-1">Загрузите файл реестра формы МО.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="xl:col-span-6 section-card">
+          <div class="section-title">Отбор мероприятий</div>
+          <div class="section-hint mb-4">Добавьте сотрудников в список. Будут показаны только те мероприятия, где все выбранные сотрудники присутствовали одновременно.</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Поиск сотрудника</label>
+              <div class="relative">
+  <input
+    id="employeeSearch"
+    type="text"
+    placeholder="Начните вводить фамилию..."
+    class="w-full border rounded-lg px-3 py-2 pr-10"
+    disabled
+  />
+  <button
+    id="btnClearSearchInline"
+    type="button"
+    class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-lg leading-none"
+    title="Очистить поиск"
+  >
+    ×
+  </button>
+</div>
+              <div class="text-xs text-slate-500 mt-2">Найдите сотрудника, выберите его в списке справа и добавьте в список сотрудников.</div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium mb-1">Добавить сотрудника в список</label>
+              <div class="text-xs text-slate-500 mb-2">Варавина Людмила Браниславовна и Ванеев Владислав Валерьевич закреплены сверху и выделены зелёным для быстрого выбора.</div>
+              <select id="employeeSelect" size="8" class="w-full border rounded-lg px-3 py-2 disabled:bg-slate-100" disabled></select>
+              <button id="btnAddEmployee" class="mt-2 w-full px-3 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 text-sm disabled:opacity-40" disabled>Добавить выбранного сотрудника</button>
+            </div>
+          </div>
+
+          <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <div class="section-title !text-sm">Список сотрудников</div>
+              <div id="selectedEmployeesText" class="text-xs text-slate-500 mb-2">Сотрудники пока не выбраны</div>
+              <div id="selectedEmployeesList" class="soft-panel min-h-[64px] flex flex-wrap gap-2 items-start content-start"></div>
+            </div>
+            <div class="soft-panel">
+              <div class="text-sm font-medium mb-2">Фильтр по форме</div>
+              <div class="space-y-2">
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="filterFormB" type="checkbox" class="accent-black" disabled>
+                  <span>Форма Б</span>
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                  <input id="filterFormMO" type="checkbox" class="accent-black" disabled>
+                  <span>Форма МО</span>
+                </label>
+              </div>
+              <div id="selectedFormsText" class="text-xs text-slate-500 mt-2">Формы не выбраны</div>
+              <div class="flex flex-col sm:flex-row gap-2 mt-4">
+                <button id="btnResetEmployees" class="flex-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm disabled:opacity-40" disabled>Очистить список сотрудников</button>
+                <!-- <button id="btnClearSearch" class="flex-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm disabled:opacity-40" disabled>Очистить поиск</button> -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-end">
+          <div class="xl:col-span-3">
+            <label class="block text-sm font-medium mb-1">Режим просмотра</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnWeek" class="px-3 py-2 rounded-xl border border-slate-300 bg-black text-white">Неделя</button>
+              <button id="btnMonth" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-700">Месяц</button>
+            </div>
+          </div>
+
+          <div class="xl:col-span-3">
+            <label class="flex items-center gap-2 text-sm font-medium mb-1">
+              <span>Дата периода</span>
+              <span class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-slate-400 text-slate-500 text-[11px] cursor-help" title="По этой дате открывается нужная неделя или месяц.">i</span>
+            </label>
+            <input id="anchorDate" type="date" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+
+          <div class="xl:col-span-3">
+            <label class="block text-sm font-medium mb-1">Режим печати</label>
+            <select id="printMode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100" disabled>
+              <option value="calendar">Календарь</option>
+              <option value="list">Таблица</option>
+            </select>
+          </div>
+
+          <div class="xl:col-span-3">
+            <button id="btnPrint" class="w-full px-3 py-2 rounded-xl bg-black text-white text-sm disabled:opacity-40" disabled>Печать</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 justify-end mt-4">
+          <button id="btnPrev" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">← Назад</button>
+          <button id="btnToday" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">К текущей дате</button>
+          <button id="btnNext" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200">Вперёд →</button>
+        </div>
+
+        <div class="mt-4 text-sm text-slate-600">
+          Показываются только общие мероприятия выбранных сотрудников.
+        </div>
+
+        <details class="mt-3 text-xs text-slate-500">
+          <summary class="cursor-pointer select-none">Служебная информация</summary>
+          <div class="mt-2">Логика отбора: показываются только совпадения по мероприятиям, где присутствуют все сотрудники из списка сотрудников одновременно.</div>
+          <div id="detectedCols" class="mt-1"></div>
+        </details>
+      </div>
+    </div>
+
+    <div id="emptyState" class="mt-6 bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
+      Загрузите хотя бы один реестр, чтобы построить календарь.
+    </div>
+
+    <div id="printWrap" class="print-wrap hidden mt-6 space-y-6">
+      <div class="print-summary print-card bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-col md:flex-row md:justify-between md:items-end gap-3">
+          <div>
+            <h2 class="text-2xl font-bold">Календарь мероприятий</h2>
+            <div id="printEmployees" class="text-slate-700 mt-1"></div>
+            <div id="printForms" class="text-slate-700 mt-1"></div>
+          </div>
+          <div class="text-sm text-slate-600">
+            <div>Период: <span id="printPeriod">—</span></div>
+            <div>Сформировано: <span id="printGenerated">—</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="print-card calendar-section bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-5 pt-5 pb-3 border-b border-slate-200">
+          <h3 class="text-xl font-bold" id="periodTitle">—</h3>
+        </div>
+        <div id="calendarBody" class="p-4"></div>
+      </div>
+
+      <div class="print-card agenda-section bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h3 class="text-xl font-bold mb-4">Список мероприятий</h3>
+        <div class="text-xs text-slate-500 mb-3">В столбце «Все участники мероприятия» выводится полный состав участников события. По имени сотрудника можно кликнуть, чтобы добавить его в список сотрудников.</div>
+        <div id="agendaBody" class="space-y-4"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="fixed bottom-4 right-4 hidden"></div>
+  </div>
+
+  <script>
+function normalizeStatus(value) {
+  const s = normalizeText(value);
+
+  if (!s) return { key: '', label: '', icon: '', className: '' };
+
+  if (s.includes('заплан')) {
+    return {
+      key: 'planned',
+      label: 'Запланировано',
+      icon: '⏰',
+      className: 'bg-sky-50 text-sky-700 border-sky-200'
+    };
+  }
+
+  if (s.includes('отмен')) {
+    return {
+      key: 'cancelled',
+      label: 'Отменено',
+      icon: '❌',
+      className: 'bg-rose-50 text-rose-700 border-rose-200'
+    };
+  }
+
+  if (s.includes('провед') || s.includes('заверш')) {
+    return {
+      key: 'done',
+      label: 'Проведено',
+      icon: '✅',
+      className: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    };
+  }
+
+  return {
+    key: 'other',
+    label: String(value || '').trim(),
+    icon: '•',
+    className: 'bg-slate-50 text-slate-700 border-slate-200'
+  };
+}
+
+
+
+const employeeSearch = document.getElementById('employeeSearch');
+const btnClearSearchInline = document.getElementById('btnClearSearchInline');
+
+function updateSearchClearButton() {
+  const hasValue = !!employeeSearch.value.trim();
+  btnClearSearchInline.classList.toggle('hidden', !hasValue);
+}
+
+employeeSearch.addEventListener('input', () => {
+  filterVisibleEmployeeOptions();
+  updateSearchClearButton();
+});
+
+btnClearSearchInline.addEventListener('click', () => {
+  employeeSearch.value = '';
+  filterVisibleEmployeeOptions();
+  updateSearchClearButton();
+  employeeSearch.focus();
+});
+
+
+
+    function startOfDay(date) {
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+    }
+
+    function endOfDay(date) {
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+    }
+
+    function createDataset(key, label) {
+      return {
+        key,
+        label,
+        fileName: '',
+        sheetName: '',
+        isLoaded: false,
+        rawRows: [],
+        headers: [],
+        cols: {},
+        rawEventCount: 0,
+        mergedEventCount: 0,
+        events: []
+      };
+    }
+
+    const state = {
+      datasets: {
+        B: createDataset('B', 'Форма Б'),
+        MO: createDataset('MO', 'Форма МО')
+      },
+      events: [],
+      rawEventCount: 0,
+      mergedEventCount: 0,
+      employees: [],
+      employeeLookup: new Map(),
+      selectedEmployeeKeys: new Set(),
+      priorityEmployeeTerms: ['Варавина Людмила Браниславовна', 'Ванеев Владислав Валерьевич'],
+      viewMode: 'week',
+      anchorDate: startOfDay(new Date())
+    };
+
+    const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+    function showToast(msg, type = 'ok') {
+      const t = document.getElementById('toast');
+      t.className = 'fixed bottom-4 right-4 px-4 py-2 rounded-xl shadow text-white z-50 ' + (type === 'ok' ? 'bg-emerald-600' : 'bg-rose-600');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => { t.style.display = 'none'; }, 2600);
+    }
+
+    function normalizeText(value) {
+      return String(value || '')
+        .replace(/\u00A0/g, ' ')
+        .replace(/ё/g, 'е')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    }
+
+    function toTitleCaseRu(value) {
+      return String(value || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+        .join(' ');
+    }
+
+    function getPersonParts(value) {
+      return normalizeText(value)
+        .replace(/[^a-zа-я0-9\-\s]/gi, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+    }
+
+    function looksLikeSurname(word) {
+      return /(?:ов|ова|ев|ева|ин|ина|ын|ына|ский|ская|цкий|цкая|ой|ий|ый|ая|ко|енко|ук|юк|ич|вич|ян|дзе|швили)$/.test(String(word || '').toLowerCase());
+    }
+
+    function personKey(value) {
+      const raw = String(value || '').trim();
+      if (!raw) return '';
+      const parts = getPersonParts(raw);
+      if (parts.length === 3 && parts.every(part => part.length > 1)) {
+        return 'fio3|' + [...parts].sort((a, b) => a.localeCompare(b, 'ru')).join('|');
+      }
+      return normalizeText(raw);
+    }
+
+    function chooseBestPersonLabel(currentLabel, incomingLabel) {
+      const current = String(currentLabel || '').trim();
+      const incoming = String(incomingLabel || '').trim();
+      if (!current) return toTitleCaseRu(incoming);
+      if (!incoming) return toTitleCaseRu(current);
+
+      const currentParts = current.split(/\s+/).filter(Boolean);
+      const incomingParts = incoming.split(/\s+/).filter(Boolean);
+      const currentFirstLooksSurname = currentParts.length === 3 && looksLikeSurname(currentParts[0]);
+      const incomingFirstLooksSurname = incomingParts.length === 3 && looksLikeSurname(incomingParts[0]);
+
+      if (incomingFirstLooksSurname && !currentFirstLooksSurname) return toTitleCaseRu(incoming);
+      if (currentFirstLooksSurname && !incomingFirstLooksSurname) return toTitleCaseRu(current);
+
+      const currentTitle = toTitleCaseRu(current);
+      const incomingTitle = toTitleCaseRu(incoming);
+      return currentTitle.localeCompare(incomingTitle, 'ru') <= 0 ? currentTitle : incomingTitle;
+    }
+
+    function formatDateISO(date) {
+      if (!(date instanceof Date) || isNaN(date)) return '';
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function startOfWeek(date) {
+      const d = startOfDay(date);
+      const day = d.getDay() || 7;
+      d.setDate(d.getDate() - day + 1);
+      return d;
+    }
+
+    function endOfWeek(date) {
+      const d = startOfWeek(date);
+      d.setDate(d.getDate() + 6);
+      return endOfDay(d);
+    }
+
+    function startOfMonth(date) {
+      return new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
+    }
+
+    function endOfMonth(date) {
+      return new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
+    }
+
+    function addDays(date, days) {
+      const d = new Date(date);
+      d.setDate(d.getDate() + days);
+      return d;
+    }
+
+    function fmtDate(date) {
+      if (!(date instanceof Date) || isNaN(date)) return '—';
+      return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`;
+    }
+
+    function fmtDateShort(date) {
+      if (!(date instanceof Date) || isNaN(date)) return '—';
+      return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function fmtDateLong(date) {
+      if (!(date instanceof Date) || isNaN(date)) return '—';
+      const weekday = ['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'][date.getDay()];
+      return `${weekday}, ${fmtDate(date)}`;
+    }
+
+    function fmtTime(date) {
+      if (!(date instanceof Date) || isNaN(date)) return '—';
+      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function formatDateTimeRange(start, end) {
+      if (!start && !end) return 'Время не указано';
+      if (start && end) {
+        const sameDay = startOfDay(start).getTime() === startOfDay(end).getTime();
+        if (sameDay) return `${fmtTime(start)}–${fmtTime(end)}`;
+        return `${fmtDateShort(start)} ${fmtTime(start)} → ${fmtDateShort(end)} ${fmtTime(end)}`;
+      }
+      return start ? `с ${fmtDateShort(start)} ${fmtTime(start)}` : `до ${fmtDateShort(end)} ${fmtTime(end)}`;
+    }
+
+    function readSmart(ws) {
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+      if (!rows.length) return { headers: [], data: [] };
+
+      const norm = (s) => String(s || '').replace(/\n+/g, ' ').replace(/[\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
+      const score = (row) => {
+        const arr = (row || []).map(norm).filter(Boolean);
+        let s = 0;
+        const rx = [
+          /участ|сотруд|фио|employee|name/i,
+          /дата|время|начал|оконч|event|meeting/i,
+          /меропр|совещ|событ|тема|subject|title|вопрос/i
+        ];
+        rx.forEach((re) => { if (arr.some(c => re.test(c))) s++; });
+        return s;
+      };
+
+      const looksLikeDataRow = (row) => {
+        const first = norm((row || [])[0]);
+        return /^#?\d{5,}/.test(first) || /^\d{1,2}\.\d{1,2}\.\d{2,4}/.test(first);
+      };
+
+      const isSecondaryHeaderRow = (row, head) => {
+        if (!row || looksLikeDataRow(row)) return false;
+        const values = (row || []).map(norm);
+        const headValues = (head || []).map(norm);
+        const filled = values.filter(Boolean);
+        if (!filled.length) return false;
+        if (filled.length > 6) return false;
+
+        let helpful = 0;
+        for (let i = 0; i < Math.max(values.length, headValues.length); i++) {
+          const a = headValues[i] || '';
+          const b = values[i] || '';
+          if (!b) continue;
+          if (a && a !== b) helpful++;
+          if (!a) helpful++;
+          if (/участ|таблиц|файл|адрес|место|коммент|доп|ответствен/i.test(b)) helpful++;
+        }
+        return helpful > 0;
+      };
+
+      let best = 0;
+      let bestScore = -1;
+      const maxScan = Math.min(rows.length, 40);
+      for (let i = 0; i < maxScan; i++) {
+        const sc = score(rows[i]);
+        if (sc > bestScore) {
+          best = i;
+          bestScore = sc;
+        }
+      }
+
+      const prev = rows[Math.max(0, best - 1)] || [];
+      const head = rows[best] || [];
+      const next = rows[best + 1] || [];
+      const useNext = isSecondaryHeaderRow(next, head);
+
+      const width = Math.max(prev.length, head.length, useNext ? next.length : 0);
+      const headers = [];
+
+      for (let c = 0; c < width; c++) {
+        const parts = [norm(prev[c]), norm(head[c]), useNext ? norm(next[c]) : ''].filter(Boolean);
+        const merged = [];
+        parts.forEach(part => {
+          if (!merged.length || merged[merged.length - 1] !== part) merged.push(part);
+        });
+        headers.push(merged.join(' ') || `Col_${c + 1}`);
+      }
+
+      const dataStart = best + (useNext ? 2 : 1);
+      const data = [];
+      for (let r = dataStart; r < rows.length; r++) {
+        const row = rows[r];
+        if (!row || row.every(v => norm(v) === '')) continue;
+        const obj = {};
+        headers.forEach((h, i) => { obj[h] = row[i] ?? ''; });
+        data.push(obj);
+      }
+
+      return { headers, data };
+    }
+
+function detectColumns(headers) {
+  const norm = (s) => String(s || '')
+    .toLowerCase()
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  function findExact(list) {
+    for (const candidate of list) {
+      const hit = headers.find(h => norm(h) === norm(candidate));
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function findIncludes(list, exclude = []) {
+    for (const candidate of list) {
+      for (const h of headers) {
+        const nh = norm(h);
+        if (nh.includes(norm(candidate)) && !exclude.some(x => nh.includes(norm(x)))) {
+          return h;
+        }
+      }
+    }
+    return null;
+  }
+
+  return {
+    title: findExact([
+      'Название',
+      'Тема',
+      'Мероприятие',
+      'Совещание',
+      'Событие',
+      'Вопрос',
+      'Subject',
+      'Title',
+      'Meeting'
+    ]) || findIncludes([
+      'название',
+      'тема',
+      'мероприят',
+      'совещан',
+      'событ',
+      'вопрос',
+      'subject',
+      'title',
+      'meeting'
+    ]),
+
+    meetingType: findExact([
+      'Тип мероприятия',
+      'Тип мероприятия МО',
+      'Категория',
+      'Вид мероприятия'
+    ]) || findIncludes([
+      'тип мероприятия',
+      'категор',
+      'вид мероприятия'
+    ]),
+
+    status: findExact([
+      'Статус',
+      'Status'
+    ]) || findIncludes([
+      'статус',
+      'status'
+    ]),
+
+    participants: findExact([
+      'Участники',
+      'Таблица Участники',
+      'Сотрудники',
+      'Участники мероприятия',
+      'Приглашенные',
+      'Приглашённые',
+      'Participants',
+      'Employees'
+    ]) || findIncludes([
+      'таблица участники',
+      'участник',
+      'сотрудник',
+      'приглаш',
+      'participants',
+      'employees',
+      'attendee'
+    ]),
+
+    organizer: findExact([
+      'Организатор',
+      'Ответственный',
+      'Автор',
+      'Organizer'
+    ]) || findIncludes([
+      'организатор',
+      'ответствен',
+      'автор',
+      'organizer'
+    ]),
+
+    location: findExact([
+      'Место',
+      'МЕСТО',
+      'Локация',
+      'Кабинет',
+      'Адрес',
+      'Адрес проведения',
+      'Location'
+    ]) || findIncludes([
+      'место',
+      'локац',
+      'кабинет',
+      'адрес',
+      'location'
+    ]),
+
+    description: findExact([
+      'Описание',
+      'Комментарий',
+      'Повестка',
+      'Доп. информация',
+      'Доп.информация',
+      'Description',
+      'Comment'
+    ]) || findIncludes([
+      'описан',
+      'комментар',
+      'повестк',
+      'доп. инф',
+      'доп.инф',
+      'description',
+      'comment'
+    ]),
+
+    taskId: findExact([
+      'ID',
+      'ID задачи',
+      'Номер задачи',
+      'Задача',
+      'Task ID'
+    ]) || findIncludes([
+      'id задачи',
+      'номер задачи',
+      'task id'
+    ]),
+
+    lastActivity: findExact([
+      'Последняя активность',
+      'Last activity'
+    ]) || findIncludes([
+      'последняя активность',
+      'last activity'
+    ]),
+
+    startDT: findExact([
+      'Дата и время: начало',
+      'Дата и время начала',
+      'Начало',
+      'Start',
+      'Start datetime'
+    ]) || findIncludes([
+      'дата и время: начало',
+      'дата и время начала',
+      'начало'
+    ], [
+      'дата начала',
+      'время начала'
+    ]),
+
+    endDT: findExact([
+      'Дата и время: окончание',
+      'Дата и время окончания',
+      'Окончание',
+      'End',
+      'End datetime'
+    ]) || findIncludes([
+      'дата и время: окончание',
+      'дата и время окончания',
+      'окончание'
+    ], [
+      'дата окончания',
+      'время окончания',
+      'дата завершения',
+      'время завершения'
+    ]),
+
+    startDate: findExact([
+      'Дата начала',
+      'Начало (дата)',
+      'Start Date'
+    ]) || findIncludes([
+      'дата начала'
+    ]),
+
+    startTime: findExact([
+      'Время начала',
+      'Начало (время)',
+      'Start Time'
+    ]) || findIncludes([
+      'время начала'
+    ]),
+
+    endDate: findExact([
+      'Дата окончания',
+      'Дата завершения',
+      'Окончание (дата)',
+      'End Date'
+    ]) || findIncludes([
+      'дата окончания',
+      'дата завершения'
+    ]),
+
+    endTime: findExact([
+      'Время окончания',
+      'Время завершения',
+      'Окончание (время)',
+      'End Time'
+    ]) || findIncludes([
+      'время окончания',
+      'время завершения'
+    ])
+  };
+}
+
+    function excelDateToJS(value) {
+      if (value == null || value === '') return null;
+      if (value instanceof Date) return value;
+
+      if (typeof value === 'number') {
+        try {
+          if (XLSX && XLSX.SSF && XLSX.SSF.parse_date_code) {
+            const o = XLSX.SSF.parse_date_code(value);
+            if (o) return new Date(o.y, (o.m || 1) - 1, o.d || 1, o.H || 0, o.M || 0, Math.floor(o.S || 0));
+          }
+        } catch (_) {}
+        const epochLocal = new Date(1899, 11, 30);
+        return new Date(epochLocal.getTime() + value * 86400000);
+      }
+
+      const s = String(value).trim();
+      const ru = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+      if (ru) {
+        let year = parseInt(ru[3], 10);
+        if (year < 100) year += 2000;
+        return new Date(year, parseInt(ru[2], 10) - 1, parseInt(ru[1], 10), parseInt(ru[4] || '0', 10), parseInt(ru[5] || '0', 10), parseInt(ru[6] || '0', 10));
+      }
+
+      const iso = new Date(s);
+      return isNaN(iso) ? null : iso;
+    }
+
+    function parseTime(value) {
+      if (value == null || value === '') return null;
+      if (value instanceof Date) return value;
+      if (typeof value === 'number') {
+        const base = new Date();
+        base.setHours(0, 0, 0, 0);
+        return new Date(base.getTime() + value * 86400000);
+      }
+      const s = String(value).trim();
+      const m = s.match(/^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?$/);
+      if (m) {
+        const base = new Date();
+        base.setHours(+m[1] || 0, +m[2] || 0, +m[3] || 0, 0);
+        return base;
+      }
+      const d = new Date(s);
+      return isNaN(d) ? null : d;
+    }
+
+    function combineDateTime(dateVal, timeVal) {
+      const dOnly = dateVal != null && dateVal !== '' ? excelDateToJS(dateVal) : null;
+      const tOnly = timeVal != null && timeVal !== '' ? parseTime(timeVal) : null;
+      if (!dOnly && !tOnly) return null;
+
+      const base = dOnly
+        ? new Date(dOnly.getFullYear(), dOnly.getMonth(), dOnly.getDate(), 0, 0, 0, 0)
+        : startOfDay(new Date());
+
+      if (tOnly) base.setHours(tOnly.getHours(), tOnly.getMinutes(), tOnly.getSeconds(), 0);
+      return base;
+    }
+
+    function extractPersonToken(value) {
+      if (value == null || value === '') return '';
+      if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+      if (Array.isArray(value)) return value.map(extractPersonToken).filter(Boolean).join('; ');
+      if (typeof value === 'object') {
+        const direct = value.text || value.name || value.title || value.value || value.displayValue || value.label || value.email;
+        if (direct) return String(direct).trim();
+      }
+      return String(value).trim();
+    }
+
+    function splitParticipants(value) {
+      const raw = extractPersonToken(value);
+      if (!raw) return [];
+
+      const parts = raw
+        .replace(/\r/g, '\n')
+        .split(/\n|;|,|\|/g)
+        .map(v => v.trim())
+        .filter(Boolean);
+
+      const unique = [];
+      const seen = new Set();
+
+      parts.forEach(part => {
+        const key = personKey(part);
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        unique.push(part);
+      });
+
+      return unique;
+    }
+
+    function uniquePersons(values) {
+      const map = new Map();
+
+      (values || []).forEach(value => {
+        const label = String(value || '').trim();
+        const key = personKey(label);
+        if (!key) return;
+
+        if (!map.has(key)) {
+          map.set(key, toTitleCaseRu(label));
+        } else {
+          const best = chooseBestPersonLabel(map.get(key), label);
+          map.set(key, best);
+        }
+      });
+
+      return Array.from(map.values());
+    }
+
+    function parseTaskIdCandidate(value) {
+      if (value == null || value === '') return '';
+      const s = String(extractPersonToken(value)).trim();
+      if (!s) return '';
+
+      const sharp = s.match(/^#\d{5,}$/);
+      if (sharp) return sharp[0];
+
+      const number = s.match(/^№\s*(\d{5,})$/);
+      if (number) return `#${number[1]}`;
+
+      const plain = s.match(/^(\d{6,})$/);
+      if (plain) return `#${plain[1]}`;
+
+      return '';
+    }
+
+    function getTaskIdFromRow(row, dataset) {
+      const direct = dataset.cols.taskId ? parseTaskIdCandidate(row[dataset.cols.taskId]) : '';
+      if (direct) return direct;
+
+      for (const value of Object.values(row || {})) {
+        const found = parseTaskIdCandidate(value);
+        if (found) return found;
+      }
+
+      return '';
+    }
+
+    function buildEventMergeKey(event) {
+      const startTs = event.start instanceof Date ? event.start.getTime() : '';
+      const endTs = event.end instanceof Date ? event.end.getTime() : '';
+      const title = normalizeText(event.title);
+      const location = normalizeText(event.location);
+      const organizer = normalizeText(event.organizer);
+      const lastActivity = normalizeText(event.lastActivity);
+
+      if (event.taskId) return `form:${event.formType}|task:${event.taskId}`;
+      if (lastActivity) return `form:${event.formType}|activity:${title}|${startTs}|${endTs}|${location}|${lastActivity}`;
+      return `form:${event.formType}|fallback:${title}|${startTs}|${endTs}|${location}|${organizer}`;
+    }
+
+    function mergeEvents(events) {
+      const map = new Map();
+
+      (events || []).forEach(event => {
+        const key = buildEventMergeKey(event);
+
+
+        if (!map.has(key)) {
+          map.set(key, {
+            ...event,
+            participants: uniquePersons(event.participants),
+            participantKeys: [...new Set((event.participantKeys || []).filter(Boolean))],
+            sourceRows: event.source ? [event.source] : [],
+            mergedRowCount: 1
+          });
+          return;
+        }
+
+        const current = map.get(key);
+        current.participants = uniquePersons([...(current.participants || []), ...(event.participants || [])]);
+        current.participantKeys = [...new Set([...(current.participantKeys || []), ...(event.participantKeys || [])].filter(Boolean))];
+
+        
+        if ((!current.rawStatus || !current.status?.key) && event.rawStatus) {
+  current.rawStatus = event.rawStatus;
+  current.status = event.status;
+}
+        if (!current.organizer && event.organizer) current.organizer = event.organizer;
+        if ((!current.description || current.description.length < event.description.length) && event.description) current.description = event.description;
+        if ((!current.location || current.location.length < event.location.length) && event.location) current.location = event.location;
+        if ((!current.meetingType || current.meetingType.length < event.meetingType.length) && event.meetingType) current.meetingType = event.meetingType;
+
+        if (!current.start || (event.start && event.start < current.start)) current.start = event.start;
+        if (!current.end || (event.end && event.end > current.end)) current.end = event.end;
+
+        if (!current.lastActivity && event.lastActivity) current.lastActivity = event.lastActivity;
+        if (!current.taskId && event.taskId) current.taskId = event.taskId;
+
+        if (event.source) current.sourceRows.push(event.source);
+        current.mergedRowCount += 1;
+      });
+
+      return Array.from(map.values());
+    }
+
+    function intersectsRange(eventStart, eventEnd, rangeStart, rangeEnd) {
+      if (!eventStart && !eventEnd) return false;
+      const s = eventStart || eventEnd;
+      const e = eventEnd || eventStart;
+      return s <= rangeEnd && e >= rangeStart;
+    }
+
+    function intersectsDay(event, day) {
+      return intersectsRange(event.start, event.end, startOfDay(day), endOfDay(day));
+    }
+
+    function normalizeEvent(row, idx, dataset) {
+      const startSeparate = combineDateTime(
+        dataset.cols.startDate ? row[dataset.cols.startDate] : null,
+        dataset.cols.startTime ? row[dataset.cols.startTime] : null
+      );
+
+      const endSeparate = combineDateTime(
+        dataset.cols.endDate ? row[dataset.cols.endDate] : (dataset.cols.startDate ? row[dataset.cols.startDate] : null),
+        dataset.cols.endTime ? row[dataset.cols.endTime] : null
+      );
+
+      const startCombined = dataset.cols.startDT ? excelDateToJS(row[dataset.cols.startDT]) : null;
+      const endCombined = dataset.cols.endDT ? excelDateToJS(row[dataset.cols.endDT]) : null;
+
+      let start = startSeparate || startCombined || null;
+      let end = endSeparate || endCombined || null;
+
+      if (start && end && end < start) {
+        end = new Date(end.getTime() + 24 * 3600 * 1000);
+      }
+      if (start && !end) end = start;
+      if (!start && end) start = end;
+
+      const titleRaw = dataset.cols.title ? row[dataset.cols.title] : '';
+      const meetingTypeRaw = dataset.cols.meetingType ? row[dataset.cols.meetingType] : '';
+      const rawStatus = String((dataset.cols.status ? row[dataset.cols.status] : '') || '').trim();
+      const status = normalizeStatus(rawStatus);  
+      const title = String(titleRaw || meetingTypeRaw || 'Без названия').trim() || 'Без названия';
+      const meetingType = String(meetingTypeRaw || '').trim();
+      const description = String((dataset.cols.description ? row[dataset.cols.description] : '') || '').trim();
+      const location = String((dataset.cols.location ? row[dataset.cols.location] : '') || '').trim();
+      const participants = splitParticipants(dataset.cols.participants ? row[dataset.cols.participants] : null);
+      const organizer = extractPersonToken(dataset.cols.organizer ? row[dataset.cols.organizer] : null);
+      const lastActivity = String((dataset.cols.lastActivity ? row[dataset.cols.lastActivity] : '') || '').trim();
+      const taskId = getTaskIdFromRow(row, dataset);
+
+      const finalParticipants = uniquePersons([...participants, organizer].filter(Boolean));
+      const keys = [...new Set(finalParticipants.map(personKey).filter(Boolean))];
+
+      return {
+        id: `${dataset.key}-event-${idx + 1}`,
+        formType: dataset.key,
+        formLabel: dataset.label,
+        taskId,
+        lastActivity,
+        title,
+        meetingType,
+        description,
+        location,
+        organizer,
+        participants: finalParticipants,
+        participantKeys: keys,
+        start,
+        end,
+        status,
+        rawStatus,
+        source: row
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function getTaskUrl(event) {
+      if (!event || !event.taskId) return '';
+      const taskId = String(event.taskId).replace(/^#/, '').trim();
+      if (!taskId) return '';
+      return `https://pyrus.com/t#id${taskId}`;
+    }
+
+    function renderEventTitle(event) {
+      const title = escapeHtml(event.title || 'Без названия');
+      const url = getTaskUrl(event);
+      if (!url) return `<span>${title}</span>`;
+      return `<a class="agenda-title-link" href="${url}" target="_blank" rel="noopener noreferrer" title="Открыть задачу ${escapeHtml(event.taskId)}">${title}</a>`;
+    }
+
+function renderParticipantsInteractive(participants) {
+  if (!Array.isArray(participants) || !participants.length) return '—';
+
+  return participants.map((name) => {
+    const label = String(name || '').trim();
+    const key = personKey(label);
+    if (!label) return '';
+
+    return `<div>
+      <button
+        type="button"
+        class="participant-link text-slate-700 hover:text-emerald-700 underline underline-offset-2"
+        data-add-employee="${escapeHtml(key)}"
+        title="Добавить сотрудника в список"
+      >${escapeHtml(label)}</button>
+    </div>`;
+  }).filter(Boolean).join('');
+}
+
+    function datasetStatusIds(formKey) {
+      return formKey === 'B'
+        ? { check: 'statusCheckB', title: 'statusTitleB', text: 'statusTextB' }
+        : { check: 'statusCheckMO', title: 'statusTitleMO', text: 'statusTextMO' };
+    }
+
+    function updateDatasetStatus(formKey, dataset) {
+      const ids = datasetStatusIds(formKey);
+      const check = document.getElementById(ids.check);
+      const title = document.getElementById(ids.title);
+      const text = document.getElementById(ids.text);
+
+      if (!dataset || !dataset.isLoaded) {
+        check.checked = false;
+        title.textContent = dataset && dataset.label ? `${dataset.label} не загружена` : 'Файл не загружен';
+        text.textContent = `Загрузите файл реестра ${dataset && dataset.label ? dataset.label.toLowerCase() : 'формы'}.`;
+        return;
+      }
+
+      check.checked = true;
+      title.textContent = `${dataset.label} загружена`;
+      text.textContent = `${dataset.fileName} · лист: ${dataset.sheetName || '—'} · строк: ${dataset.rawEventCount} · мероприятий после объединения: ${dataset.mergedEventCount}`;
+    }
+
+    function getLoadedDatasets() {
+      return Object.values(state.datasets).filter(ds => ds.isLoaded);
+    }
+
+    function getSelectedFormKeys() {
+      return ['B', 'MO'].filter(key => {
+        const el = document.getElementById(key === 'B' ? 'filterFormB' : 'filterFormMO');
+        return !!(el && el.checked && !el.disabled);
+      });
+    }
+
+    function updateSelectedFormsText() {
+      const keys = getSelectedFormKeys();
+      const labels = keys.map(key => state.datasets[key]?.label || key);
+
+      document.getElementById('selectedFormsText').textContent = labels.length ? `Показаны: ${labels.join(', ')}` : 'Формы не выбраны';
+      document.getElementById('printForms').textContent = labels.length ? `Формы: ${labels.join(', ')}` : 'Формы: не выбраны';
+    }
+
+    function updateFormFilterControls() {
+      const current = {
+        B: document.getElementById('filterFormB').checked,
+        MO: document.getElementById('filterFormMO').checked
+      };
+
+      ['B', 'MO'].forEach(key => {
+        const el = document.getElementById(key === 'B' ? 'filterFormB' : 'filterFormMO');
+        const loaded = state.datasets[key].isLoaded;
+
+        el.disabled = !loaded;
+        if (!loaded) {
+          el.checked = false;
+        } else if (current[key] || (!current.B && !current.MO)) {
+          el.checked = true;
+        }
+      });
+
+      updateSelectedFormsText();
+    }
+
+    function updateDetectedCols() {
+      const loaded = getLoadedDatasets();
+      const det = document.getElementById('detectedCols');
+
+      if (!loaded.length) {
+        det.textContent = '';
+        return;
+      }
+
+      det.innerHTML = loaded.map(ds => {
+        return `<div class="mt-1"><span class="font-medium">${escapeHtml(ds.label)}:</span> `
+          + `Название: <b>${escapeHtml(ds.cols.title || '—')}</b> · `
+          + `Тип мероприятия: <b>${escapeHtml(ds.cols.meetingType || '—')}</b> · `
+          + `Участники: <b>${escapeHtml(ds.cols.participants || '—')}</b> · `
+          + `Ответственный: <b>${escapeHtml(ds.cols.organizer || '—')}</b> · `
+          + `ID задачи: <b>${escapeHtml(ds.cols.taskId || 'авто')}</b> · `
+          + `Последняя активность: <b>${escapeHtml(ds.cols.lastActivity || '—')}</b> · `
+          + `Место: <b>${escapeHtml(ds.cols.location || '—')}</b> · `
+          + `Начало: <b>${escapeHtml(ds.cols.startDT || ds.cols.startDate || '—')}</b> · `
+          + `Окончание: <b>${escapeHtml(ds.cols.endDT || ds.cols.endDate || '—')}</b></div>`;
+      }).join('');
+    }
+
+    function getSelectedEmployeeKeys() {
+      return Array.from(state.selectedEmployeeKeys || []);
+    }
+
+    function isPriorityEmployeeKey(key) {
+      return state.priorityEmployeeTerms.some(term => personKey(term) === key);
+    }
+
+    function getSelectedEmployeeNames() {
+      return getSelectedEmployeeKeys().map(key => state.employeeLookup.get(key)?.label || key);
+    }
+
+    function updateSelectedEmployeesText() {
+      const names = getSelectedEmployeeNames();
+      document.getElementById('selectedEmployeesText').textContent = names.length
+        ? `Выбрано сотрудников: ${names.length}`
+        : 'Сотрудники пока не выбраны';
+      document.getElementById('printEmployees').textContent = names.length ? `Список сотрудников: ${names.join(', ')}` : 'Список сотрудников: не задан';
+    }
+
+    function renderSelectedEmployeesList() {
+      const wrap = document.getElementById('selectedEmployeesList');
+      const keys = getSelectedEmployeeKeys();
+
+      if (!keys.length) {
+        wrap.innerHTML = '<div class="text-xs text-slate-400">Сотрудники пока не выбраны</div>';
+        return;
+      }
+
+      wrap.innerHTML = keys.map(key => {
+        const label = escapeHtml(state.employeeLookup.get(key)?.label || key);
+        const priority = isPriorityEmployeeKey(key);
+        return `<span class="employee-chip ${priority ? 'priority' : ''}"><span class="chip-label">${label}</span><button type="button" data-remove-employee="${escapeHtml(key)}" title="Убрать">×</button></span>`;
+      }).join('');
+    }
+
+    function populateEmployees() {
+      const select = document.getElementById('employeeSelect');
+      const previousSelected = new Set(getSelectedEmployeeKeys());
+
+      const employeeMap = new Map();
+      state.events.forEach(event => {
+        event.participants.forEach(name => {
+          const key = personKey(name);
+          if (!key) return;
+
+          if (!employeeMap.has(key)) {
+            employeeMap.set(key, { key, label: toTitleCaseRu(name) });
+          } else {
+            const current = employeeMap.get(key);
+            current.label = chooseBestPersonLabel(current.label, name);
+            employeeMap.set(key, current);
+          }
+        });
+      });
+
+      state.employees = Array.from(employeeMap.values()).sort((a, b) => {
+        const aDefault = isPriorityEmployeeKey(a.key);
+        const bDefault = isPriorityEmployeeKey(b.key);
+        if (aDefault && !bDefault) return -1;
+        if (!aDefault && bDefault) return 1;
+        return a.label.localeCompare(b.label, 'ru');
+      });
+
+      state.employeeLookup = new Map(state.employees.map(item => [item.key, item]));
+
+      state.selectedEmployeeKeys = new Set(
+        Array.from(previousSelected).filter(key => state.employeeLookup.has(key))
+      );
+
+      select.innerHTML = '';
+      state.employees.forEach(item => {
+        const option = new Option(item.label, item.key);
+        if (isPriorityEmployeeKey(item.key)) {
+          option.text = '🟢 ' + item.label;
+          option.style.fontWeight = '700';
+          option.style.backgroundColor = '#ecfdf5';
+          option.style.color = '#166534';
+        }
+        select.appendChild(option);
+      });
+
+      const hasEmployees = !!state.employees.length;
+      select.disabled = !hasEmployees;
+      document.getElementById('employeeSearch').disabled = !hasEmployees;
+      document.getElementById('btnAddEmployee').disabled = !hasEmployees;
+      document.getElementById('btnResetEmployees').disabled = !hasEmployees;
+      // document.getElementById('btnClearSearch').disabled = !hasEmployees;
+      document.getElementById('printMode').disabled = !state.events.length;
+      document.getElementById('btnPrint').disabled = !state.events.length;
+
+      updateSelectedEmployeesText();
+      renderSelectedEmployeesList();
+      filterVisibleEmployeeOptions();
+    }
+
+    function filterVisibleEmployeeOptions() {
+      const query = normalizeText(document.getElementById('employeeSearch').value);
+      const select = document.getElementById('employeeSelect');
+      let firstVisible = -1;
+
+      Array.from(select.options).forEach((option, index) => {
+        const show = !query || normalizeText(option.text).includes(query);
+        option.hidden = !show;
+        if (show && firstVisible === -1) firstVisible = index;
+      });
+
+      if (firstVisible >= 0) select.selectedIndex = firstVisible;
+    }
+
+    function addEmployeeByKey(key) {
+      if (!key || !state.employeeLookup.has(key)) return;
+      if (state.selectedEmployeeKeys.has(key)) {
+        showToast('Сотрудник уже есть в списке.', 'ok');
+        return;
+      }
+      state.selectedEmployeeKeys.add(key);
+      updateSelectedEmployeesText();
+      renderSelectedEmployeesList();
+      render();
+      const label = state.employeeLookup.get(key)?.label || key;
+      showToast(`Добавлен: ${label}`, 'ok');
+    }
+
+    function addSelectedEmployee() {
+      const select = document.getElementById('employeeSelect');
+      const value = select.value;
+      if (!value) return;
+      addEmployeeByKey(value);
+    }
+
+    function resetEmployeesToDefault() {
+      state.selectedEmployeeKeys = new Set();
+      updateSelectedEmployeesText();
+      renderSelectedEmployeesList();
+      render();
+    }
+
+    function getFormFilteredEvents() {
+      const selectedForms = getSelectedFormKeys();
+      if (!selectedForms.length) return [];
+      const allowed = new Set(selectedForms);
+      return state.events.filter(event => allowed.has(event.formType));
+    }
+
+    function getFilteredEvents() {
+      const baseEvents = getFormFilteredEvents();
+      const selectedKeys = getSelectedEmployeeKeys();
+      if (!selectedKeys.length) return baseEvents.slice();
+
+      const required = new Set(selectedKeys);
+      return baseEvents.filter(event => {
+        const eventSet = new Set(event.participantKeys || []);
+        for (const key of required) {
+          if (!eventSet.has(key)) return false;
+        }
+        return true;
+      });
+    }
+
+    function getCurrentRange() {
+      const anchor = state.anchorDate;
+      if (state.viewMode === 'month') {
+        return { start: startOfMonth(anchor), end: endOfMonth(anchor) };
+      }
+      return { start: startOfWeek(anchor), end: endOfWeek(anchor) };
+    }
+
+    function renderPeriodLabels(range) {
+      const title = state.viewMode === 'month'
+        ? `Месяц: ${range.start.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}`
+        : `Неделя: ${fmtDate(range.start)} — ${fmtDate(range.end)}`;
+
+      document.getElementById('periodTitle').textContent = title;
+      document.getElementById('printPeriod').textContent = `${fmtDate(range.start)} — ${fmtDate(range.end)}`;
+      document.getElementById('printGenerated').textContent = `${fmtDate(new Date())} ${fmtTime(new Date())}`;
+    }
+
+function eventCardHTML(event, compact = false) {
+  const formLabel = event.formType === 'B' ? 'Б' : (event.formType === 'MO' ? 'МО' : event.formType);
+  const formBadge = `<span class="inline-flex items-center rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">${escapeHtml(formLabel)}</span>`;
+  const typeBadge = event.meetingType && normalizeText(event.meetingType) !== normalizeText(event.title)
+    ? `<span class="inline-flex items-center rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px]">${escapeHtml(event.meetingType)}</span>`
+    : '';
+  const statusBadge = event.status && event.status.label
+    ? `<span class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${event.status.className}">
+        ${escapeHtml(event.status.icon)} ${escapeHtml(event.status.label)}
+      </span>`
+    : '';
+
+  const location = event.location ? `<div class="text-[11px] text-slate-600">📍 ${escapeHtml(event.location)}</div>` : '';
+  const description = (!compact && event.description)
+    ? `<div class="text-[11px] text-slate-600">${escapeHtml(event.description)}</div>`
+    : '';
+
+  return `
+    <div class="event-chip rounded-xl border border-slate-200 bg-slate-50 p-2 space-y-1">
+      <div class="flex flex-wrap gap-1">${formBadge}${typeBadge}${statusBadge}</div>
+      <div class="text-xs font-semibold text-slate-800">${escapeHtml(formatDateTimeRange(event.start, event.end))}</div>
+      <div class="text-sm font-medium leading-snug">${renderEventTitle(event)}</div>
+      ${location}
+      ${description}
+    </div>
+  `;
+}
+
+    function buildWeekView(range, visibleEvents) {
+      const days = Array.from({ length: 7 }, (_, i) => addDays(range.start, i));
+      const headers = days.map((day, index) => `
+        <div class="border border-slate-200 bg-slate-50 rounded-t-xl px-3 py-2 text-sm font-semibold">
+          <div>${WEEKDAYS[index]}</div>
+          <div class="text-slate-600 font-normal">${fmtDate(day)}</div>
+        </div>
+      `).join('');
+
+      const columns = days.map(day => {
+        const dayEvents = visibleEvents
+          .filter(event => intersectsDay(event, day))
+          .sort((a, b) => (a.start?.getTime?.() || 0) - (b.start?.getTime?.() || 0));
+
+        const inner = dayEvents.length
+          ? dayEvents.map(event => eventCardHTML(event)).join('')
+          : '<div class="text-sm text-slate-400">Нет мероприятий</div>';
+
+        return `<div class="calendar-cell border border-t-0 border-slate-200 rounded-b-xl p-3 space-y-2">${inner}</div>`;
+      }).join('');
+
+      return `
+        <div class="grid week-grid gap-3">${headers}</div>
+        <div class="grid week-grid gap-3 mt-0">${columns}</div>
+      `;
+    }
+
+    function buildMonthView(range, visibleEvents) {
+      const gridStart = startOfWeek(range.start);
+      const monthEnd = endOfMonth(range.start);
+      const gridEnd = endOfWeek(monthEnd);
+      const days = [];
+
+      for (let d = new Date(gridStart); d <= gridEnd; d = addDays(d, 1)) {
+        days.push(new Date(d));
+      }
+
+      const weekdayHead = WEEKDAYS.map(day => `<div class="px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-200">${day}</div>`).join('');
+      const dayCells = days.map(day => {
+        const dayEvents = visibleEvents
+          .filter(event => intersectsDay(event, day))
+          .sort((a, b) => (a.start?.getTime?.() || 0) - (b.start?.getTime?.() || 0));
+
+        const muted = day.getMonth() !== range.start.getMonth() ? 'bg-slate-50 text-slate-400' : 'bg-white';
+        const preview = dayEvents.slice(0, 4).map(event => eventCardHTML(event, true)).join('');
+        const more = dayEvents.length > 4 ? `<div class="text-xs text-slate-500">ещё: ${dayEvents.length - 4}</div>` : '';
+        const empty = !dayEvents.length ? '<div class="text-xs text-slate-300">—</div>' : '';
+
+        return `
+          <div class="month-cell border border-slate-200 p-2 ${muted} space-y-2">
+            <div class="text-sm font-semibold">${day.getDate()}</div>
+            <div class="space-y-1">${preview}${more}${empty}</div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="grid month-grid">${weekdayHead}</div>
+        <div class="grid month-grid">${dayCells}</div>
+      `;
+    }
+
+    function buildAgenda(range, visibleEvents) {
+      const grouped = new Map();
+
+      visibleEvents.forEach(event => {
+        const keyDate = startOfDay(event.start || event.end || range.start);
+        const key = formatDateISO(keyDate);
+        if (!grouped.has(key)) grouped.set(key, { date: keyDate, items: [] });
+        grouped.get(key).items.push(event);
+      });
+
+      const groups = Array.from(grouped.values()).sort((a, b) => a.date - b.date);
+      const body = document.getElementById('agendaBody');
+
+      if (!groups.length) {
+        body.innerHTML = '<div class="text-slate-500">В выбранном периоде мероприятий нет.</div>';
+        return;
+      }
+
+      body.innerHTML = groups.map(group => {
+        const items = group.items
+          .sort((a, b) => (a.start?.getTime?.() || 0) - (b.start?.getTime?.() || 0))
+          .map(event => `
+            <tr>
+              <td class="border border-slate-200 p-2 align-top whitespace-nowrap w-[10%]">${escapeHtml(formatDateTimeRange(event.start, event.end))}</td>
+              <td class="border border-slate-200 p-2 align-top w-[9%]">${escapeHtml(event.formLabel)}</td>
+              <td class="border border-slate-200 p-2 align-top w-[31%]">
+  <div class="font-medium">${renderEventTitle(event)}</div>
+  ${event.status && event.status.label ? `
+    <div class="mt-1">
+      <span class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${event.status.className}">
+        ${escapeHtml(event.status.icon)} ${escapeHtml(event.status.label)}
+      </span>
+    </div>
+  ` : ''}
+  ${event.meetingType && normalizeText(event.meetingType) !== normalizeText(event.title) ? `<div class="text-sm text-slate-600 mt-1">${escapeHtml(event.meetingType)}</div>` : ''}
+  ${event.description ? `<div class="text-sm text-slate-600 mt-1">${escapeHtml(event.description)}</div>` : ''}
+</td>
+              <td class="border border-slate-200 p-2 align-top w-[13%]">${event.location ? escapeHtml(event.location) : '—'}</td>
+              <td class="border border-slate-200 p-2 align-top w-[37%]">${renderParticipantsInteractive(event.participants)}</td>
+            </tr>
+          `).join('');
+
+        return `
+          <div>
+            <div class="font-semibold mb-2">${escapeHtml(fmtDateLong(group.date))}</div>
+            <div class="overflow-x-auto">
+              <table class="agenda-table text-sm">
+                <thead>
+                  <tr class="bg-slate-50">
+                    <th class="border border-slate-200 p-2 text-left">Время</th>
+                    <th class="border border-slate-200 p-2 text-left">Форма</th>
+                    <th class="border border-slate-200 p-2 text-left">Мероприятие</th>
+                    <th class="border border-slate-200 p-2 text-left">Место</th>
+                    <th class="border border-slate-200 p-2 text-left">Все участники мероприятия</th>
+                  </tr>
+                </thead>
+                <tbody>${items}</tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function render() {
+      updateSelectedFormsText();
+
+      if (!state.events.length) {
+        document.getElementById('emptyState').classList.remove('hidden');
+        document.getElementById('printWrap').classList.add('hidden');
+        document.getElementById('printMode').disabled = true;
+        document.getElementById('btnPrint').disabled = true;
+        return;
+      }
+
+      const filteredEvents = getFilteredEvents();
+      const range = getCurrentRange();
+      const visibleEvents = filteredEvents
+        .filter(event => intersectsRange(event.start, event.end, range.start, range.end))
+        .sort((a, b) => (a.start?.getTime?.() || 0) - (b.start?.getTime?.() || 0));
+
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('printWrap').classList.remove('hidden');
+      document.getElementById('printMode').disabled = false;
+      document.getElementById('btnPrint').disabled = false;
+
+      renderPeriodLabels(range);
+
+      const calendarBody = document.getElementById('calendarBody');
+      calendarBody.innerHTML = state.viewMode === 'month'
+        ? buildMonthView(range, visibleEvents)
+        : buildWeekView(range, visibleEvents);
+
+      buildAgenda(range, visibleEvents);
+      updateSelectedEmployeesText();
+    }
+
+    function setViewMode(mode) {
+      state.viewMode = mode;
+      const btnWeek = document.getElementById('btnWeek');
+      const btnMonth = document.getElementById('btnMonth');
+
+      btnWeek.className = `px-3 py-2 rounded-xl border border-slate-300 ${mode === 'week' ? 'bg-black text-white' : 'bg-white text-slate-700'}`;
+      btnMonth.className = `px-3 py-2 rounded-xl border border-slate-300 ${mode === 'month' ? 'bg-black text-white' : 'bg-white text-slate-700'}`;
+
+      render();
+    }
+
+    function shiftPeriod(direction) {
+      if (state.viewMode === 'month') {
+        state.anchorDate = new Date(state.anchorDate.getFullYear(), state.anchorDate.getMonth() + direction, 1);
+      } else {
+        state.anchorDate = addDays(state.anchorDate, direction * 7);
+      }
+
+      document.getElementById('anchorDate').value = formatDateISO(state.anchorDate);
+      render();
+    }
+
+    function recalculateCombinedState() {
+      const loaded = getLoadedDatasets();
+      state.events = loaded.flatMap(ds => ds.events);
+      state.rawEventCount = loaded.reduce((sum, ds) => sum + (ds.rawEventCount || 0), 0);
+      state.mergedEventCount = loaded.reduce((sum, ds) => sum + (ds.mergedEventCount || 0), 0);
+
+      updateFormFilterControls();
+      updateDetectedCols();
+      populateEmployees();
+
+      document.getElementById('printMode').disabled = !state.events.length;
+      document.getElementById('btnPrint').disabled = !state.events.length;
+      render();
+    }
+
+    function parseDatasetFromFile(file, formKey) {
+      return file.arrayBuffer().then(data => {
+        const wb = XLSX.read(data, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const smart = readSmart(ws);
+
+        const dataset = createDataset(formKey, state.datasets[formKey].label);
+        dataset.fileName = file.name;
+        dataset.sheetName = wb.SheetNames[0] || '';
+        dataset.rawRows = smart.data;
+        dataset.headers = smart.headers;
+
+        if (!dataset.rawRows.length) throw new Error('Пустой лист или шапка не распознана.');
+
+        dataset.cols = detectColumns(dataset.headers);
+
+        const rowEvents = dataset.rawRows
+          .map((row, idx) => normalizeEvent(row, idx, dataset))
+          .filter(event => event.start || event.end);
+
+        dataset.rawEventCount = rowEvents.length;
+        dataset.events = mergeEvents(rowEvents);
+        dataset.mergedEventCount = dataset.events.length;
+        dataset.isLoaded = true;
+
+        if (!dataset.cols.participants && !dataset.cols.organizer) {
+          throw new Error(`В ${dataset.label.toLowerCase()} не найдена колонка с участниками или ответственным.`);
+        }
+        if (!(dataset.cols.startDT || dataset.cols.startDate || dataset.cols.startTime)) {
+          throw new Error(`В ${dataset.label.toLowerCase()} не найдены поля начала мероприятия.`);
+        }
+        if (!dataset.events.length) {
+          throw new Error(`Не удалось построить события из файла ${dataset.label.toLowerCase()}.`);
+        }
+
+        return dataset;
+      });
+    }
+
+    function handleFile(file, formKey) {
+      return parseDatasetFromFile(file, formKey).then(dataset => {
+        state.datasets[formKey] = dataset;
+        updateDatasetStatus(formKey, dataset);
+        recalculateCombinedState();
+
+        const loadedLabels = getLoadedDatasets().map(ds => ds.label).join(', ');
+        showToast(`${dataset.label} загружена. Сейчас в календаре доступны: ${loadedLabels}.`);
+      });
+    }
+
+    document.getElementById('anchorDate').value = formatDateISO(state.anchorDate);
+    updateDatasetStatus('B', state.datasets.B);
+    updateDatasetStatus('MO', state.datasets.MO);
+    updateFormFilterControls();
+    updateDetectedCols();
+    updateSelectedEmployeesText();
+    renderSelectedEmployeesList();
+
+    document.getElementById('fileInputB').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      handleFile(file, 'B').catch(err => {
+        console.error(err);
+        showToast(`Ошибка: ${err.message}`, 'err');
+      });
+    });
+
+    document.getElementById('fileInputMO').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      handleFile(file, 'MO').catch(err => {
+        console.error(err);
+        showToast(`Ошибка: ${err.message}`, 'err');
+      });
+    });
+
+    document.getElementById('employeeSearch').addEventListener('input', filterVisibleEmployeeOptions);
+    document.getElementById('btnAddEmployee').addEventListener('click', addSelectedEmployee);
+    document.getElementById('employeeSelect').addEventListener('dblclick', addSelectedEmployee);
+
+    document.getElementById('btnResetEmployees').addEventListener('click', resetEmployeesToDefault);
+
+
+
+    document.getElementById('selectedEmployeesList').addEventListener('click', (e) => {
+      const key = e.target?.getAttribute('data-remove-employee');
+      if (!key) return;
+      state.selectedEmployeeKeys.delete(key);
+      updateSelectedEmployeesText();
+      renderSelectedEmployeesList();
+      render();
+    });
+
+    document.getElementById('printWrap').addEventListener('click', (e) => {
+      const key = e.target?.getAttribute('data-add-employee');
+      if (!key) return;
+      addEmployeeByKey(key);
+    });
+
+    document.getElementById('filterFormB').addEventListener('change', render);
+    document.getElementById('filterFormMO').addEventListener('change', render);
+
+    document.getElementById('btnWeek').addEventListener('click', () => setViewMode('week'));
+    document.getElementById('btnMonth').addEventListener('click', () => setViewMode('month'));
+    document.getElementById('btnPrev').addEventListener('click', () => shiftPeriod(-1));
+    document.getElementById('btnNext').addEventListener('click', () => shiftPeriod(1));
+
+    document.getElementById('btnToday').addEventListener('click', () => {
+      state.anchorDate = startOfDay(new Date());
+      document.getElementById('anchorDate').value = formatDateISO(state.anchorDate);
+      render();
+    });
+
+    document.getElementById('anchorDate').addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      const [y, m, d] = val.split('-').map(Number);
+      state.anchorDate = new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+      render();
+    });
+
+    function printByMode(mode) {
+      if (!state.events.length) return;
+      document.body.classList.remove('print-mode-calendar', 'print-mode-list');
+      document.body.classList.add(mode === 'list' ? 'print-mode-list' : 'print-mode-calendar');
+      render();
+      window.print();
+    }
+
+    document.getElementById('btnPrint').addEventListener('click', () => {
+      const mode = document.getElementById('printMode').value || 'calendar';
+      printByMode(mode);
+    });
+  </script>
+</body>
+</html>
